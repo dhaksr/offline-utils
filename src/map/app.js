@@ -490,7 +490,11 @@ async function startSave(city) {
   document.documentElement.style.setProperty('--dock', `${$('bottom').offsetHeight}px`);
   placeFrame();
   if (city) fitFrame(cityBox(city));
-  else map.easeTo({ bearing: 0, zoom: Math.max(map.getZoom(), 10) });
+  else {
+    // What was in the middle of the screen moves to the middle of the frame.
+    const r = frameRect();
+    map.easeTo({ center: c, bearing: 0, zoom: Math.max(map.getZoom(), 10), offset: [(r.left + r.right - innerWidth) / 2, (r.top + r.bottom - innerHeight) / 2] });
+  }
   showSize();
 }
 function showSize() {

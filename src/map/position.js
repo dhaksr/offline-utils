@@ -48,7 +48,11 @@ export async function startFacing() {
   addEventListener('ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation', turn);
 }
 
-// Safari can stop a watch while the page is in the background.
+// A watch can go quiet while you stand still, and Safari can stop one while the
+// page is in the background. Asking again brings a fresh reading.
+setInterval(() => {
+  if (here.state === 'on' && document.visibilityState === 'visible' && Date.now() - here.time > 10000) startPosition();
+}, 5000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && watch !== undefined) startPosition();
 });

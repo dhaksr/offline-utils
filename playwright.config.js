@@ -19,6 +19,6 @@ export default defineConfig({
     { name: 'iphone-se', use: { ...devices['iPhone SE'] } },
     { name: 'iphone-landscape', use: { ...devices['iPhone 15 landscape'] } },
     { name: 'ipad', use: { ...devices['iPad (gen 7)'] } },
-    { name: 'firefox-desktop', use: { ...devices['Desktop Firefox'], launchOptions: { firefoxUserPrefs: { 'webgl.force-enabled': true } } } }
+    { name: 'firefox-desktop', use: { ...devices['Desktop Firefox'], headless: !process.env.CI, launchOptions: { firefoxUserPrefs: { 'webgl.force-enabled': true } } } }
   ]
 });

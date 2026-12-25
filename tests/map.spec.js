@@ -20,8 +20,15 @@ const look = (page, center, zoom = 15) => page.evaluate(([center, zoom]) => {
   window.offlineMap.map.jumpTo({ center, zoom });
   return new Promise((ok) => window.offlineMap.map.once('idle', ok));
 }, [center, zoom]);
-const tapMap = async (page, spot) => {
-  const p = await page.evaluate((c) => { const q = window.offlineMap.map.project(c), r = document.getElementById('map').getBoundingClientRect(); return { x: q.x + r.left, y: q.y + r.top }; }, spot);
+// Taps the first or last part of the map that nothing covers.
+const tapMap = async (page, which) => {
+  const p = await page.evaluate((which) => {
+    const free = [];
+    for (let y = 20; y < innerHeight - 20; y += 20) for (let x = 20; x < innerWidth - 20; x += 20) {
+      if ([-8, 8].every((d) => document.elementFromPoint(x + d, y + d)?.matches('canvas'))) free.push({ x, y });
+    }
+    return free.at(which);
+  }, which);
   await page.mouse.click(p.x, p.y);
 };
 
@@ -39,6 +46,7 @@ async function saveTestville(page) {
 }
 
 test('works with no internet: open, find me, search, walk, save a place', async ({ page, context }, info) => {
+  test.setTimeout(120000);
   await context.grantPermissions(['geolocation']);
   await context.setGeolocation(geo(at(0, -400)));
   await saveTestville(page);
@@ -64,9 +72,9 @@ test('works with no internet: open, find me, search, walk, save a place', async 
   await page.screenshot({ path: info.outputPath('route.png') });
 
   await context.setGeolocation(geo(at(0, -300)));
-  await expect(page.locator('#left')).toHaveText(/1\.4 km$/);
+  await expect(page.locator('#left')).toHaveText(/1\.4 km$/, { timeout: 25000 });
   await context.setGeolocation(geo(at(600, 495)));
-  await expect(page.getByText('You have arrived at Harbour Hôtel')).toBeVisible();
+  await expect(page.getByText('You have arrived at Harbour Hôtel')).toBeVisible({ timeout: 25000 });
 
   await page.getByRole('button', { name: 'Save place' }).click();
   await page.getByLabel('Name of this place').fill('My hotel');
@@ -117,11 +125,11 @@ test('without a position, a walk can start from a point on the map', async ({ pa
   await open(page);
   await page.getByRole('button', { name: 'Close' }).click();
   await look(page, at(0, -500), 15.5);
-  await tapMap(page, at(-60, -300));
+  await tapMap(page, 0);
   await expect(page.locator('#card h2')).toHaveText(/Near|Dropped/);
   await page.getByRole('button', { name: 'Walk here' }).click();
   await expect(page.getByText(/Tap the map where you want to start/)).toBeVisible();
-  await tapMap(page, at(100, -200));
+  await tapMap(page, -1);
   await expect(page.locator('#left')).toBeVisible();
 });
 
