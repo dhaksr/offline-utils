@@ -20,14 +20,14 @@ const look = (page, center, zoom = 15) => page.evaluate(([center, zoom]) => {
   window.offlineMap.map.jumpTo({ center, zoom });
   return new Promise((ok) => window.offlineMap.map.once('idle', ok));
 }, [center, zoom]);
-// Taps the first or last part of the map that nothing covers.
+// Taps a part of the map that nothing covers: 0 is the top left, 0.5 the middle.
 const tapMap = async (page, which) => {
   const p = await page.evaluate((which) => {
     const free = [];
     for (let y = 20; y < innerHeight - 20; y += 20) for (let x = 20; x < innerWidth - 20; x += 20) {
       if ([-8, 8].every((d) => document.elementFromPoint(x + d, y + d)?.matches('canvas'))) free.push({ x, y });
     }
-    return free.at(which);
+    return free[Math.floor(free.length * which)];
   }, which);
   await page.mouse.click(p.x, p.y);
 };
@@ -129,8 +129,8 @@ test('without a position, a walk can start from a point on the map', async ({ pa
   await expect(page.locator('#card h2')).toHaveText(/Near|Dropped/);
   await page.getByRole('button', { name: 'Walk here' }).click();
   await expect(page.getByText(/Tap the map where you want to start/)).toBeVisible();
-  await tapMap(page, -1);
-  await expect(page.locator('#left')).toBeVisible();
+  await tapMap(page, 0.5);
+  await expect(page.locator('#card')).toContainText('From the point you picked');
 });
 
 test('names from the map are shown as text', async ({ page }) => {
