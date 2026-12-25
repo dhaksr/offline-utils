@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Offline map</title>
+<meta name="description" content="Save a city's map on your phone, then find where you are and walk there without data.">
+<meta name="theme-color" content="#f4f0e6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1d2026" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Offline map">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="../icons/map-180.png">
+<link rel="icon" href="../icons/map-192.png">
+<link rel="stylesheet" href="maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" aria-label="Map"></div>
+
+<header id="top">
+  <form id="search" role="search">
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>
+    <input id="query" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Search a place or city" aria-label="Search a place or city">
+    <button type="button" id="clear" aria-label="Clear search" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  </form>
+  <ul id="results" hidden></ul>
+  <button type="button" id="coverage" hidden></button>
+</header>
+
+<div id="side">
+  <button type="button" id="north" class="round" aria-label="Turn north up" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path class="n" d="m12 3 4 9H8z"/><path class="s" d="m12 21 4-9H8z"/></svg></button>
+  <button type="button" id="zoom-in" class="round" aria-label="Zoom in"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button type="button" id="zoom-out" class="round" aria-label="Zoom out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+  <button type="button" id="locate" class="round main"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg><span>Where am I?</span></button>
+</div>
+
+<div id="frame" hidden><i></i></div>
+<p id="toast" role="status" hidden></p>
+
+<div id="bottom">
+  <section id="card" hidden></section>
+  <nav id="bar">
+    <button type="button" id="open-areas"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.500-4.500L12 15l4.500-4.500M5 20h14"/></svg>Offline maps</button>
+    <button type="button" id="open-places"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.500 5.100 5.600.8-4 4 .9 5.600-5-2.600-5 2.600.9-5.600-4-4 5.600-.8z"/></svg>My places</button>
+  </nav>
+</div>
+
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <div class="head"><h1 id="sheet-title"></h1><button type="button" id="sheet-close" class="plain">Done</button></div>
+  <div id="sheet-body"></div>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
