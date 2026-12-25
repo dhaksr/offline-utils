@@ -72,9 +72,9 @@ test('works with no internet: open, find me, search, walk, save a place', async 
   await page.screenshot({ path: info.outputPath('route.png') });
 
   await context.setGeolocation(geo(at(0, -300)));
-  await expect(page.locator('#left')).toHaveText(/1\.4 km$/, { timeout: 25000 });
+  await expect(page.locator('#left')).toHaveText(/1\.4 km$/, { timeout: 35000 });
   await context.setGeolocation(geo(at(600, 495)));
-  await expect(page.getByText('You have arrived at Harbour Hôtel')).toBeVisible({ timeout: 25000 });
+  await expect(page.getByText('You have arrived at Harbour Hôtel')).toBeVisible({ timeout: 35000 });
 
   await page.getByRole('button', { name: 'Save place' }).click();
   await page.getByLabel('Name of this place').fill('My hotel');

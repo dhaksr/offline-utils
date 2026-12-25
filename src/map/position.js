@@ -1,7 +1,7 @@
 // Where the person is, from the phone's own GPS, and which way it faces.
 export const here = { state: 'off', at: null, accuracy: 0, time: 0 }; // off, finding, on, denied, none
 const listeners = new Set();
-let watch, slow, facingOn;
+let watch, slow, facingOn, askedAt = 0;
 
 export const onPosition = (fn) => listeners.add(fn);
 const tell = () => listeners.forEach((fn) => fn(here));
@@ -11,6 +11,7 @@ export function startPosition() {
   if (watch !== undefined) navigator.geolocation.clearWatch(watch);
   if (here.state !== 'on') here.state = 'finding';
   here.slow = false;
+  askedAt = Date.now();
   clearTimeout(slow);
   slow = setTimeout(() => { if (here.state === 'finding') { here.slow = true; tell(); } }, 12000);
   watch = navigator.geolocation.watchPosition((p) => {
@@ -49,9 +50,10 @@ export async function startFacing() {
 }
 
 // A watch can go quiet while you stand still, and Safari can stop one while the
-// page is in the background. Asking again brings a fresh reading.
+// page is in the background. Asking again brings a fresh reading,
+// but not too often, as each ask starts the search over.
 setInterval(() => {
-  if (here.state === 'on' && document.visibilityState === 'visible' && Date.now() - here.time > 10000) startPosition();
+  if (here.state === 'on' && document.visibilityState === 'visible' && Date.now() - Math.max(here.time, askedAt) > 20000) startPosition();
 }, 5000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && watch !== undefined) startPosition();
