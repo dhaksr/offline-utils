@@ -1,0 +1,37 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  browsers:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Chrome and Android, install: chromium, projects: "--project=chrome-desktop --project=android-*" }
+          - { name: Safari engine at iPhone sizes, install: webkit, projects: "--project=iphone*" }
+          - { name: Safari engine at Mac and iPad sizes, install: webkit, projects: "--project=safari-mac --project=ipad" }
+          - { name: Firefox, install: firefox, projects: "--project=firefox-desktop" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run test:logic
+      - name: The finished pages match the code
+        run: npm run build && git diff --exit-code -- docs
+      - run: npx playwright install --with-deps ${{ matrix.install }}
+      - run: npx playwright test ${{ matrix.projects }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: "report ${{ matrix.install }} ${{ strategy.job-index }}", path: playwright-report }
