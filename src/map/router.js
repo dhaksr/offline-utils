@@ -11,12 +11,12 @@ import { DETAIL_ZOOM, tileLat, tileLon, tileX, tileY } from './geo.js';
 const UNITS = 4096; // per tile; about 0.6 m each at the equator
 const TOUCH = 1.6;
 const CELL = 64;
-const NO_WALK = /^(motorway|rail|transit|raceway|ferry|aerialway|busway|bus_guideway)$|_construction$/;
+const NO_WALK = /^(motorway|rail|transit|raceway|ferry|aerialway|busway|bus_guideway|bridge)$|_construction$/;
 const STEPS = 1.25, BUSY = 1.35;
 
 function pace(p) {
   if (NO_WALK.test(p.class)) return 0;
-  if (p.foot === 'no' || (p.access === 'no' && !p.foot)) return 0;
+  if (p.foot === 'no' || p.foot === 'private' || (p.access === 'no' && !p.foot)) return 0;
   if (p.subclass === 'steps') return STEPS;
   if (p.class === 'trunk' || p.class === 'primary') return BUSY;
   if (p.class === 'secondary') return 1.15;
@@ -43,8 +43,11 @@ export function readLines(tiles) {
       const cost = pace(f.properties);
       if (!cost) continue;
       const level = levelOf(f.properties);
+      // A walk never starts or ends on these just because they are closest: the
+      // point is usually in the street above, or outside the building.
+      const hidden = level < 0 || f.properties.indoor === 1 || f.properties.subclass === 'corridor';
       for (const part of f.loadGeometry()) {
-        lines.push({ cost, level, pts: part.map((p) => [x * UNITS + p.x * k, y * UNITS + p.y * k]) });
+        lines.push({ cost, level, hidden, pts: part.map((p) => [x * UNITS + p.x * k, y * UNITS + p.y * k]) });
       }
     }
   }
@@ -64,7 +67,7 @@ export function buildNetwork(lines) {
   };
 
   // Segments, and the grid cells they pass through.
-  const sa = [], sb = [], sCost = [], sLevel = [], isEnd = [], levels = [];
+  const sa = [], sb = [], sCost = [], sLevel = [], sHidden = [], isEnd = [], levels = [];
   const grid = new Map();
   const cellOf = (x, y) => Math.floor((x - ox) / CELL) * 4194304 + Math.floor((y - oy) / CELL);
   for (const l of lines) {
@@ -76,7 +79,7 @@ export function buildNetwork(lines) {
       (levels[n] ||= new Set()).add(l.level);
       if (prev >= 0) {
         const s = sa.length;
-        sa.push(prev); sb.push(n); sCost.push(l.cost); sLevel.push(l.level);
+        sa.push(prev); sb.push(n); sCost.push(l.cost); sLevel.push(l.level); sHidden.push(l.hidden ? 1 : 0);
         cover(s, xs[prev], ys[prev], xs[n], ys[n]);
       }
       prev = n;
@@ -137,18 +140,18 @@ export function buildNetwork(lines) {
     }
   }
 
-  const ea = [], eb = [], eLen = [], eCost = [];
+  const ea = [], eb = [], eCost = [], eHidden = [];
   const metre = 40075016.686 * Math.cos(tileLat((lines.length ? ys[0] : 0) / UNITS, DETAIL_ZOOM) * Math.PI / 180) / (2 ** DETAIL_ZOOM * UNITS);
-  const edge = (a, b, cost) => {
+  const edge = (a, b, cost, hidden) => {
     if (a === b) return;
-    const len = Math.hypot(xs[a] - xs[b], ys[a] - ys[b]) * metre;
-    ea.push(a); eb.push(b); eLen.push(len); eCost.push(len * cost);
+    ea.push(a); eb.push(b); eHidden.push(hidden);
+    eCost.push(Math.hypot(xs[a] - xs[b], ys[a] - ys[b]) * metre * cost);
   };
   for (let s = 0; s < sa.length; s++) {
     const mid = splits.get(s);
     let from = sa[s];
-    if (mid) for (const [, n] of mid.sort((p, q) => p[0] - q[0])) { edge(from, n, sCost[s]); from = n; }
-    edge(from, sb[s], sCost[s]);
+    if (mid) for (const [, n] of mid.sort((p, q) => p[0] - q[0])) { edge(from, n, sCost[s], sHidden[s]); from = n; }
+    edge(from, sb[s], sCost[s], sHidden[s]);
   }
 
   // Neighbours of each node, and which nodes hang together.
@@ -159,13 +162,14 @@ export function buildNetwork(lines) {
   const fill = start.slice(), links = new Uint32Array(ea.length * 2);
   for (let e = 0; e < ea.length; e++) { links[fill[ea[e]]++] = e; links[fill[eb[e]]++] = e; }
   for (let i = 0; i < xs.length; i++) group[i] = root(i);
-  return { xs, ys, ea, eb, eLen, eCost, start, links, group, metre };
+  return { xs, ys, ea, eb, eCost, eHidden, start, links, group, metre };
 }
 
 // The closest edge to a point, for every separate piece of the network.
-function nearest(net, x, y, reach) {
-  const { xs, ys, ea, eb, group } = net, best = new Map();
+function nearest(net, x, y, reach, hidden) {
+  const { xs, ys, ea, eb, eHidden, group } = net, best = new Map();
   for (let e = 0; e < ea.length; e++) {
+    if (eHidden[e] && !hidden) continue;
     const ax = xs[ea[e]], ay = ys[ea[e]], dx = xs[eb[e]] - ax, dy = ys[eb[e]] - ay;
     const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
     const px = ax + t * dx, py = ay + t * dy, d = Math.hypot(px - x, py - y);
@@ -180,11 +184,14 @@ function nearest(net, x, y, reach) {
 export function findRoute(net, from, to, reachMetres = 600) {
   const unit = (p) => [tileX(p[0], DETAIL_ZOOM) * UNITS, tileY(p[1], DETAIL_ZOOM) * UNITS];
   const [fx, fy] = unit(from), [tx, ty] = unit(to), reach = reachMetres / net.metre;
-  const starts = nearest(net, fx, fy, reach), ends = nearest(net, tx, ty, reach);
   let S, T, best = Infinity;
-  for (const [g, s] of starts) {
-    const t = ends.get(g);
-    if (t && s.d + t.d < best) { best = s.d + t.d; S = s; T = t; }
+  for (const hidden of [false, true]) {
+    if (S) break;
+    const starts = nearest(net, fx, fy, reach, hidden), ends = nearest(net, tx, ty, reach, hidden);
+    for (const [g, s] of starts) {
+      const t = ends.get(g);
+      if (t && s.d + t.d < best) { best = s.d + t.d; S = s; T = t; }
+    }
   }
   if (!S) return null;
 

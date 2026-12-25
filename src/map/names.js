@@ -11,7 +11,7 @@ const KINDS = {
   bus: 'Bus stop', railway: 'Station', fast_food: 'Fast food', lodging: 'Hotel', art_gallery: 'Gallery',
   town_hall: 'Public building', place_of_worship: 'Place of worship', attraction: 'Sight', aerodrome_label: 'Airport',
   transportation_name: 'Street', water_name: 'Water', mountain_peak: 'Peak', grocery: 'Supermarket', atm: 'Cash machine',
-  toilets: 'Toilets', clothing_store: 'Clothes shop', alcohol_shop: 'Alcohol shop', drinking_water: 'Drinking water'
+  toilets: 'Toilets', artwork: 'Artwork', aerialway: 'Cable car', shop: 'Shop', clothing_store: 'Clothes shop', alcohol_shop: 'Alcohol shop', drinking_water: 'Drinking water'
 };
 
 export function kindOf(layer, p) {
@@ -88,5 +88,8 @@ export function searchNames(list, text, near, limit = 25) {
     if (near) score += Math.min(4, Math.hypot((n.at[0] - near[0]) * Math.cos(near[1] * Math.PI / 180), n.at[1] - near[1]) * 20);
     hits.push([score, n]);
   }
-  return hits.sort((a, b) => a[0] - b[0]).slice(0, limit).map((h) => h[1]);
+  // A long street is listed once, at its best match.
+  const streets = new Set();
+  return hits.sort((a, b) => a[0] - b[0]).map((h) => h[1])
+    .filter((n) => n.kind !== 'Street' || (!streets.has(n.name) && streets.add(n.name))).slice(0, limit);
 }

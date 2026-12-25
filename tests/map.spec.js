@@ -1,27 +1,19 @@
 import { expect, test } from '@playwright/test';
 import { at, cityTile } from './city.js';
+import { serve } from './server.js';
 
 const geo = ([longitude, latitude], accuracy = 8) => ({ longitude, latitude, accuracy });
 let server;
 
-test.beforeEach(async ({ context, page }) => {
-  server = { up: true, tiles: 0 };
-  await context.route('https://tiles.openfreemap.org/**', async (route) => {
-    if (!server.up) return route.abort('internetdisconnected');
-    const url = new URL(route.request().url()), headers = { 'access-control-allow-origin': '*' };
-    if (url.pathname === '/planet') return route.fulfill({ headers, json: { tiles: ['https://tiles.openfreemap.org/planet/test/{z}/{x}/{y}.pbf'] } });
-    const [z, x, y] = url.pathname.match(/(\d+)\/(\d+)\/(\d+)\.pbf$/).slice(1).map(Number);
-    server.tiles++;
-    if (server.failAfter && server.tiles > server.failAfter) return route.abort('internetdisconnected');
-    return route.fulfill({ headers, contentType: 'application/x-protobuf', body: cityTile(z, x, y) });
-  });
+test.beforeEach(async ({ page }) => {
+  server = await serve(0, cityTile);
   page.problems = [];
   page.on('pageerror', (e) => page.problems.push(String(e)));
 });
-test.afterEach(({ page }) => { expect(page.problems).toEqual([]); });
+test.afterEach(({ page }) => { server.close(); expect(page.problems).toEqual([]); });
 
 async function open(page) {
-  await page.goto('map/?debug');
+  await page.goto(`${server.address}/offline-utils/map/?debug`);
   await expect(page.locator('html[data-ready=yes]')).toBeAttached();
 }
 const look = (page, center, zoom = 15) => page.evaluate(([center, zoom]) => {
@@ -36,7 +28,7 @@ const tapMap = async (page, spot) => {
 async function saveTestville(page) {
   await open(page);
   await page.getByRole('button', { name: 'Close' }).click();
-  await look(page, at(0, 0), 13);
+  await look(page, at(0, 0), 12);
   await page.getByRole('button', { name: /Save this area/ }).click();
   await expect(page.getByText(/^About \d+ MB/)).toBeVisible();
   await page.getByLabel('Name of this map').fill('Testville');
@@ -46,14 +38,13 @@ async function saveTestville(page) {
   await page.evaluate(() => navigator.serviceWorker.ready);
 }
 
-test('works with no internet: open, find me, search, walk, save a place', async ({ page, context, browserName }, info) => {
+test('works with no internet: open, find me, search, walk, save a place', async ({ page, context }, info) => {
   await context.grantPermissions(['geolocation']);
   await context.setGeolocation(geo(at(0, -400)));
   await saveTestville(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
 
-  server.up = false;
-  if (browserName === 'chromium') await context.setOffline(true); // others also block the saved copy
+  server.cut();
   await page.reload();
   await expect(page.locator('html[data-ready=yes]')).toBeAttached();
   await look(page, at(0, 0), 15);
@@ -90,14 +81,14 @@ test('works with no internet: open, find me, search, walk, save a place', async 
 test('a lost connection keeps what was saved, and Continue finishes it', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Close' }).click();
-  await look(page, at(0, 0), 13);
+  await look(page, at(0, 0), 12);
   await page.getByRole('button', { name: /Save this area/ }).click();
   await page.getByLabel('Name of this map').fill('Half');
-  server.failAfter = server.tiles + 12;
+  server.tilesAllowed = server.tiles + 12;
   await page.getByRole('button', { name: 'Save map' }).click();
   await expect(page.getByText(/connection was lost/)).toBeVisible({ timeout: 40000 });
   await expect(page.locator('#coverage')).toHaveText(/Not saved/);
-  server.failAfter = 0;
+  server.tilesAllowed = Infinity;
   const before = server.tiles;
   await page.getByRole('button', { name: 'Offline maps' }).click();
   await expect(page.getByText('Not complete')).toBeVisible();
@@ -125,7 +116,7 @@ test('without a position, a walk can start from a point on the map', async ({ pa
   test.skip(browserName === 'firefox', 'Firefox waits for an answer that a test cannot give');
   await open(page);
   await page.getByRole('button', { name: 'Close' }).click();
-  await look(page, at(0, -200), 15.5);
+  await look(page, at(0, -500), 15.5);
   await tapMap(page, at(-60, -300));
   await expect(page.locator('#card h2')).toHaveText(/Near|Dropped/);
   await page.getByRole('button', { name: 'Walk here' }).click();
@@ -172,7 +163,7 @@ test('every button fits on the screen', async ({ page }, info) => {
 });
 
 test('the home page opens the map', async ({ page }) => {
-  await page.goto('./');
+  await page.goto(`${server.address}/offline-utils/`);
   await page.getByRole('link', { name: /Offline map/ }).click();
   await expect(page).toHaveURL(/\/map\/$/);
 });

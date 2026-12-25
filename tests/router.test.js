@@ -24,6 +24,12 @@ test('a point in the middle of a block starts on the nearest street', () => near
 test('both ends on one street', () => near(route(at(20, -200), at(170, -200)).metres, 150, 3));
 test('nothing walkable nearby', () => assert.equal(route(at(9000, 9000), at(9500, 9000)), null));
 
+test('a walk does not start in a tunnel or a building when a street is near', () => {
+  const lines = (hidden) => buildNetwork([[hidden, [0, 0], [500, 0]], [false, [0, 20], [500, 20]], [false, [0, 0], [0, 20]]].map(([h, ...pts]) => ({ level: 0, cost: 1, hidden: h, pts: pts.map(([x, y]) => [x + 8192 * 4096, y + 8192 * 4096]) })));
+  near(findRoute(lines(false), pt(200, 5), pt(400, 5)).line[1][1], pt(0, 0)[1], 1e-7);
+  near(findRoute(lines(true), pt(200, 5), pt(400, 5)).line[1][1], pt(0, 20)[1], 1e-7);
+});
+
 test('streets that cross at one level are joined', () => near(metres(net([0, [0, 100], [200, 100]], [0, [100, 0], [100, 200]]), [0, 100], [100, 0]), 200 * .597, 1));
 test('a bridge is not joined to the road under it', () => assert.equal(metres(net([0, [0, 100], [200, 100]], [1, [100, 0], [100, 200]]), [0, 100], [100, 0]), undefined));
 test('the end of a bridge is joined to the road it lands on', () => near(metres(net([0, [0, 100], [200, 100]], [1, [100, 0], [100, 99]]), [0, 100], [100, 0]), 200 * .597, 2));

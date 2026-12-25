@@ -34,6 +34,12 @@ maplibre.addProtocol('saved', async ({ url }, stop) => ({ data: await tile(url.s
 
 let areas = [], places = [], mode = null, target = null, route = null, saving = null, follow = false;
 const view = (() => { try { return JSON.parse(localStorage.getItem('offline-map-view')); } catch { return null; } })();
+const canvas = document.createElement('canvas');
+if (!canvas.getContext('webgl2')) {
+  document.body.replaceChildren(el('p', { class: 'stop' }, 'This browser can’t draw the map. Update it, or turn on graphics acceleration (WebGL) in its settings, and open this page again.'));
+  document.documentElement.dataset.ready = 'no';
+  throw new Error('WebGL2 is missing');
+}
 const map = new maplibre.Map({
   container: 'map', style: mapStyle(dark.matches, base), attributionControl: false,
   center: view?.center || [103.82, 1.352], zoom: view?.zoom ?? 10.3, minZoom: 1, maxZoom: 19.5, maxPitch: 0, pitchWithRotate: false,
