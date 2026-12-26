@@ -4,7 +4,7 @@ Utilities that work offline in a web browser. Open a page once with internet, an
 
 ## Offline map
 
-Save a city over Wi-Fi. Later the map shows where you are from the phone's GPS, finds places and streets, and gives walking routes, all without data.
+Save a city over Wi-Fi. Later the map shows where you are from the phone's GPS, finds places and streets, and gives walking routes, all without data. On the way it shows the time and distance left, and sounds an alert 500 m before the destination when walking or 1 km before it when moving faster.
 
 - `src/` holds the code, and `npm run build` writes the finished pages to `docs/`, which GitHub Pages serves.
 - `npm test` checks the route finder and then uses the pages in several browsers, with a made-up city instead of the real map server.

@@ -1,11 +1,13 @@
 import * as maplibre from './maplibre-gl.mjs';
-import { alongLine, bearing, compass, distance, formatDistance, formatWalk, inBox } from './geo.js';
+import { canVibrate, prepareSound, ring, stopRinging } from './alarm.js';
+import { alongLine, bearing, compass, distance, formatDistance, formatLeft, formatTime, formatWalk, inBox } from './geo.js';
 import { download, estimate, removeArea } from './download.js';
 import { fold, kindOf, titleOf } from './names.js';
 import { here, onPosition, startFacing, startPosition } from './position.js';
 import * as store from './store.js';
 import { mapStyle } from './style.js';
 import { forgetFailure, looksOnline, tile } from './tiles.js';
+import { Trip } from './trip.js';
 import { $, button, el, icon, megabytes, toast } from './ui.js';
 
 const CROSS = 'm6 6 12 12M18 6 6 18';
@@ -189,6 +191,7 @@ onPosition(() => {
     if (mode === 'help') setCard(null);
   } else if (here.state === 'denied' || here.state === 'none') {
     if (wantMe) showLocationHelp();
+    if (mode === 'pick') $('card').querySelector('[role=status]').textContent = 'Location is turned off for this map, so it can’t start from where you are.';
     wantMe = false;
     follow = false;
   } else if (here.slow && wantMe && !toldSlow) {
@@ -308,7 +311,11 @@ map.on('click', (e) => {
 });
 
 // ---------- walking ----------
-let lock, routeRun = 0, offCount = 0;
+// route: { to, line, metres, why, start }. Without a line the way isn't known, and
+// the straight distance is shown. With a start it is a plan from a picked point,
+// which turns into a live trip as soon as the phone knows where it is.
+const REACH = 25000;
+let lock, routeRun = 0, offCount = 0, trip = null, waitingForMe = false, asking = false, askedFrom = null, askedTime = 0;
 async function keepAwake(on) {
   try {
     if (on && !lock && document.visibilityState === 'visible') { lock = await navigator.wakeLock?.request('screen'); lock?.addEventListener('release', () => { lock = null; }); }
@@ -319,56 +326,98 @@ document.addEventListener('visibilitychange', () => { if (route && !route.start)
 
 const startMarker = new maplibre.Marker({ color: '#1a73e8', scale: .8 });
 
-function pickStart(why) {
-  setCard('pick', heading(`Walk to ${target.name}`, showPlace), el('p', {}, why, ' Tap the map where you want to start.'));
+function pickStart() {
+  waitingForMe = true;
+  setCard('pick', heading(`Walk to ${target.name}`, () => { waitingForMe = false; showPlace(); }),
+    el('p', { role: 'status' }, 'Finding you. The route appears as soon as your position is known.'),
+    el('p', {}, 'You can also tap the map where you want to start.'));
 }
 
 async function walkTo(to, start) {
-  if (!start) {
-    if (!here.at) {
-      if (here.state === 'off') { wantMe = false; startPosition(); }
-      pickStart('Your position isn’t known yet.');
-      return;
-    }
-    if (distance(here.at, to.at) > 25000) { pickStart('You are too far away to walk from here.'); return; }
+  prepareSound();
+  waitingForMe = false;
+  if (!start && !here.at) {
+    if (here.state !== 'finding') { wantMe = false; startPosition(); }
+    pickStart();
+    return;
   }
-  const run = ++routeRun;
-  setCard('route', heading(`Walk to ${to.name}`, stopRoute), el('p', { role: 'status' }, 'Finding the way…'));
-  let found;
-  try { found = await ask('route', { from: start || here.at, to: to.at }); } catch (e) { console.warn(e); found = { problem: 'none' }; }
-  if (run !== routeRun) return;
-  if (found.problem) {
-    const text = {
-      far: 'That is more than 25 km apart, which is too far for a walking route.',
-      missing: 'Part of the way isn’t saved on this device. Save a map that covers both ends, or follow the direction below.',
-      none: 'The map shows no walkable way between these points. Follow the direction below instead.'
-    }[found.problem];
-    const from = start || here.at;
-    setCard('place', heading(`Walk to ${to.name}`, closePlace), el('p', { class: 'bad' }, text),
+  const run = ++routeRun, from = start || here.at;
+  let found = { problem: 'far' };
+  if (distance(from, to.at) <= REACH) {
+    setCard('route', heading(`Walk to ${to.name}`, stopRoute), el('p', { role: 'status' }, 'Finding the way…'));
+    try { found = await ask('route', { from, to: to.at }); } catch (e) { console.warn(e); found = { problem: 'none' }; }
+    if (run !== routeRun) return;
+  }
+  if (found.problem && start) {
+    setCard('place', heading(`Walk to ${to.name}`, closePlace), el('p', { class: 'bad' }, WHY[found.problem]),
       el('p', {}, `It is ${formatDistance(distance(from, to.at))} to the ${compass(bearing(from, to.at))} in a straight line.`));
     return;
   }
-  const again = route?.to === to;
-  route = { to, start, ...found };
-  offCount = 0;
-  drawRoute();
-  if (start) startMarker.setLngLat(start).addTo(map); else { startMarker.remove(); keepAwake(true); }
+  route = { to, start, line: found.line, metres: found.metres, why: found.problem };
+  drawRouteSafely();
+  if (start) startMarker.setLngLat(start).addTo(map); else goLive(from);
+  follow = false;
+  showLocate();
+  fit(boxOf(route.line || [from, to.at]));
   showRoute();
-  if (!again) { follow = false; fit(boxOf(route.line)); }
+  if (!start) updateRoute();
+}
+
+const WHY = {
+  far: 'It is more than 25 km away, too far for a walking route.',
+  missing: 'Part of the way isn’t saved on this device, so there is no walking route.',
+  none: 'The map shows no walkable way there.'
+};
+
+function goLive(from) {
+  route.start = null;
+  startMarker.remove();
+  trip = new Trip();
+  offCount = 0;
+  askedFrom = from;
+  askedTime = Date.now();
+  keepAwake(true).then(() => { if (route) showRoute(); });
+}
+
+// Metres left, on the route if there is one.
+function metresLeft() {
+  if (route.start || !here.at) return route.metres;
+  if (!route.line) return distance(here.at, route.to.at);
+  const { off, left } = alongLine(route.line, here.at);
+  return left + (off > strayed() ? off : 0);
+}
+const strayed = () => Math.max(40, Math.min(here.accuracy * 1.5, 150));
+
+function progressText() {
+  const left = metresLeft();
+  if (route.start) return `${formatWalk(left)} · ${formatDistance(left)}`;
+  const time = formatTime(trip.secondsFor(left));
+  return route.line || trip.fast ? `${time} · ${formatLeft(left)}` : `${formatLeft(left)} ${compass(bearing(here.at, route.to.at))}`;
 }
 
 function showRoute() {
-  const left = route.start || !here.at ? route.metres : Math.min(route.metres, alongLine(route.line, here.at).left);
-  setCard('route', heading(`Walk to ${route.to.name}`, stopRoute),
-    el('p', { class: 'big', id: 'left' }, `${formatWalk(left)} · ${formatDistance(left)}`),
-    el('p', {}, route.start ? 'From the point you picked. Paths may differ on the ground.' : 'Follow the blue line. The screen stays on while this is open.'),
-    el('div', { class: 'acts' }, !route.start && button('Follow me', () => { follow = true; goToMe({ zoom: 17 }); showLocate(); }, 'btn go'), button('Stop', () => stopRoute())));
+  const live = !route.start;
+  setCard('route', heading(`${route.line ? 'Walk' : 'Heading'} to ${route.to.name}`, stopRoute),
+    el('p', { class: 'big', id: 'left' }, progressText()),
+    route.line ? !live && el('p', {}, 'From the point you picked. This follows you once your position is known.')
+      : el('p', {}, `${WHY[route.why]} This is the distance in a straight line.`),
+    live && el('p', {}, `Alerts you 500 m before the end, or 1 km if you move faster than walking. Keep this page open${lock ? '.' : ' and the screen on.'}`),
+    el('div', { class: 'acts' }, live && button('Follow me', () => { follow = true; goToMe({ zoom: 17 }); showLocate(); }, 'btn go'),
+      live ? button('Test alert', testAlert) : button('Stop', () => stopRoute())));
 }
 
 function updateRoute() {
-  if (!route || route.start || mode !== 'route') return;
-  const { off, left } = alongLine(route.line, here.at);
-  if (distance(here.at, route.to.at) < 25) {
+  if (waitingForMe && mode === 'pick' && target) { walkTo(target); return; }
+  if (!route) return;
+  if (route.start) {
+    if (distance(here.at, route.to.at) > REACH) return;
+    goLive(here.at);
+    askedTime = 0; // the line starts somewhere else, so ask for a new one now
+    offCount = 3;
+    showRoute();
+  }
+  const straight = distance(here.at, route.to.at);
+  if (straight < 25 && here.accuracy < 100) {
     const to = route.to;
     stopRoute(false);
     target = to;
@@ -376,23 +425,64 @@ function updateRoute() {
     toast(`You have arrived at ${to.name}`);
     return;
   }
+  const near = trip.update(here, metresLeft(), straight);
+  if (near !== null) alertNear(near);
+  offCount = route.line && alongLine(route.line, here.at).off > strayed() ? offCount + 1 : 0;
   // A few readings in a row away from the line mean a different way was taken.
-  offCount = off > Math.max(40, here.accuracy * 1.5) ? offCount + 1 : 0;
-  if (offCount >= 3) { offCount = 0; walkTo(route.to); return; }
+  if ((offCount >= 3 || !route.line || askedTime === 0) && straight <= REACH) askAgain();
   const text = $('left');
-  if (text) text.textContent = `${formatWalk(left)} · ${formatDistance(left)}`;
+  if (text && route) text.textContent = progressText();
+}
+
+// Looks for a new route while the old one stays on screen. One at a time, and
+// not on every reading, as a long route takes a phone some seconds.
+async function askAgain() {
+  const rest = route.line ? 8000 : 20000, step = route.line ? 25 : 200;
+  if (asking || (askedTime && (Date.now() - askedTime < rest || distance(askedFrom, here.at) < step))) return;
+  const { to } = route, run = routeRun;
+  asking = true;
+  askedFrom = here.at;
+  askedTime = Date.now();
+  try {
+    const found = await ask('route', { from: here.at, to: to.at });
+    if (run !== routeRun || !route) return;
+    if (found.problem) { if (route.line) return; route.why = found.problem; } else {
+      Object.assign(route, { line: found.line, metres: found.metres, why: undefined });
+      drawRouteSafely();
+    }
+    offCount = 0;
+    showRoute();
+  } catch (e) { console.warn(e); } finally { asking = false; }
 }
 
 function stopRoute(back = true) {
   routeRun++;
+  waitingForMe = false;
   const to = route?.to || target;
-  route = null;
+  route = trip = null;
   drawRouteSafely();
   startMarker.remove();
   keepAwake(false);
+  hideAlert();
   if (back !== false && to) { target = to; showPlace(); }
 }
 function drawRouteSafely() { if (map.getSource('route')) drawRoute(); }
+
+// ---------- the alert ----------
+function showAlert(title, detail) {
+  $('alert').replaceChildren(el('div', {}, el('b', {}, title), el('span', {}, detail)), button('OK', hideAlert));
+  $('alert').hidden = false;
+}
+function hideAlert() { stopRinging(); $('alert').hidden = true; }
+function alertNear(metres) {
+  showAlert('Almost there', `${formatDistance(metres)} to ${route.to.name}${trip.fast && route.line ? ' in a straight line' : ''}`);
+  ring();
+}
+async function testAlert() {
+  prepareSound();
+  showAlert('This is the alert', canVibrate ? 'You should hear it and feel it.' : 'You should hear it. This browser can’t vibrate.');
+  if (!await ring() && !$('alert').hidden) showAlert('No sound', canVibrate ? 'This browser blocked the sound. It can only vibrate.' : 'This browser blocked the sound. Turn the volume up and try again.');
+}
 
 // ---------- search ----------
 let cities, searchRun = 0;
@@ -575,7 +665,8 @@ async function openAreas() {
     check(areas.some((a) => a.done), 'A map is saved', areas.some((a) => a.done) ? undefined : 'Search a city, or save the area on screen.'),
     check(here.state === 'on', 'Your location works', here.state === 'on' ? `Accurate to about ${Math.round(here.accuracy)} m.` : 'Test it before you travel.',
       here.state !== 'on' && button('Test', () => { $('sheet').close(); $('locate').click(); }, 'plain')),
-    isApple && check(installed, 'Opened from the Home Screen', installed ? 'Your iPhone keeps the maps.' : 'In Safari, tap Share, then Add to Home Screen, and save your maps from there. Safari can delete maps after a week without use.')
+    isApple && check(installed, 'Opened from the Home Screen', installed ? 'Your iPhone keeps the maps.' : 'In Safari, tap Share, then Add to Home Screen, and save your maps from there. Safari can delete maps after a week without use.'),
+    el('p', { class: 'version' }, `Version ${VERSION}`)
   );
 }
 
@@ -606,6 +697,8 @@ function welcome() {
 }
 
 // ---------- start ----------
+// The page keeps running its old copy until it is opened again.
+if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', () => toast('A new version is ready. Close the map and open it again to use it.', 9000), { once: true });
 navigator.serviceWorker?.register('../sw.js', { scope: '../' }).catch((e) => console.warn(e));
 showLocate();
 await loadSaved();
