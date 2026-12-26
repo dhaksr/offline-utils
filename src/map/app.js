@@ -188,7 +188,7 @@ onPosition(() => {
     else if (follow && !map.isMoving()) map.easeTo({ center: here.at, duration: 500 });
     updateRoute();
     if (mode === 'place') refreshPlaceDistance();
-    if (mode === 'help') setCard(null);
+    if (mode === 'help') closeHelp();
   } else if (here.state === 'denied' || here.state === 'none') {
     if (wantMe) showLocationHelp();
     if (mode === 'pick') $('card').querySelector('[role=status]').textContent = 'Location is turned off for this map, so it can’t start from where you are.';
@@ -201,15 +201,16 @@ onPosition(() => {
   drawMe();
 });
 
+const closeHelp = () => { if (route) showRoute(); else setCard(null); };
 function showLocationHelp() {
   const lines = isApple ? [
     'Open the iPhone Settings app, then Privacy & Security, then Location Services. Turn it on.',
     'In the same list, tap Safari Websites and choose While Using the App, with Precise Location on.',
     installed ? 'Close this map fully and open it again. If it still can’t find you, open the same address in Safari instead.' : 'Come back here and tap Where am I? again.'
   ] : ['Allow location for this page in your browser’s site settings, and check that location is on for the device.', 'Then tap Where am I? again.'];
-  setCard('help', heading('Location is turned off for this map', () => setCard(null)),
+  setCard('help', heading('Location is turned off for this map', closeHelp),
     el('ol', {}, lines.map((l) => el('li', {}, l))),
-    el('div', { class: 'acts' }, button('Try again', () => { wantMe = true; setCard(null); startPosition(); }, 'btn go')));
+    el('div', { class: 'acts' }, button('Try again', () => { wantMe = true; closeHelp(); startPosition(); }, 'btn go')));
 }
 
 // ---------- a chosen place ----------

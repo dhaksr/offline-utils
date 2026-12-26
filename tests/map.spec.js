@@ -151,22 +151,25 @@ const metres = async (page) => {
   return n * (unit === 'km' ? 1000 : 1);
 };
 
-test('a walk asked for before the position is known counts down once it is', async ({ page, context, browserName }) => {
-  test.skip(browserName === 'firefox', 'Firefox waits for an answer that a test cannot give');
+test('a walk asked for before the position is known counts down once it is', async ({ page }) => {
+  // A phone that takes its time: no answer until the test sends one.
+  await page.addInitScript(() => {
+    let tell;
+    Object.defineProperty(Navigator.prototype, 'geolocation', { configurable: true, value: { watchPosition: (ok) => { tell = ok; return 1; }, clearWatch: () => {} } });
+    window.sendFix = ([longitude, latitude]) => tell({ coords: { longitude, latitude, accuracy: 8, speed: 1.3 } });
+  });
   await open(page);
   await page.getByRole('button', { name: 'Close' }).click();
   await headFor(page, at(1000, -500));
   await expect(page.getByText(/tap the map where you want to start/)).toBeVisible();
   await tapMap(page, 0.2);
   await expect(page.locator('#card')).toContainText('From the point you picked');
-  await context.grantPermissions(['geolocation']);
-  await context.setGeolocation(geo(at(-1500, -400)));
-  await page.locator('#locate').click();
+  await page.evaluate((p) => window.sendFix(p), at(-1500, -400));
   await expect(page.locator('#card')).toContainText('Alerts you 500 m before');
   await expect.poll(() => metres(page)).toBeGreaterThan(1800);
   const first = await metres(page);
-  await context.setGeolocation(geo(at(-1300, -400)));
-  await expect.poll(() => metres(page), { timeout: 35000 }).toBeLessThan(first - 100);
+  await page.evaluate((p) => window.sendFix(p), at(-1300, -400));
+  await expect.poll(() => metres(page)).toBeLessThan(first - 100);
 });
 
 test('a ride off the route keeps counting down, and rings once near the end', async ({ page, context }) => {
