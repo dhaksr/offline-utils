@@ -67,6 +67,11 @@ progress { width: 100%; height: 10px; margin-top: 12px; accent-color: var(--acce
 #frame { position: fixed; z-index: 1; border: 3px solid var(--accent); border-radius: 6px; box-shadow: 0 0 0 200vmax #0006; pointer-events: none; }
 #frame.big { border-color: var(--bad); }
 .saving .maplibregl-ctrl-scale { display: none; }
+#alert { position: fixed; z-index: 7; top: calc(var(--top) + 10px); left: 10px; right: 10px; max-width: 480px; margin: 0 auto; padding: 16px 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; border-radius: 16px; background: #b3261e; color: #fff; box-shadow: 0 4px 18px #0007; }
+#alert b { display: block; font-size: 1.35rem; line-height: 1.2; }
+#alert span { overflow-wrap: anywhere; }
+#alert .btn { flex: none; min-width: 72px; background: #fff; border-color: #fff; color: #8c1d18; }
+.version { padding-top: 14px; border-top: 1px solid var(--line); }
 #toast { position: fixed; z-index: 6; left: 50%; bottom: calc(var(--dock, 90px) + 76px); transform: translateX(-50%); width: max-content; max-width: min(92vw, 440px); margin: 0; padding: 11px 16px; border-radius: 12px; background: #22242a; color: #fff; }
 
 #sheet { width: min(100%, 560px); max-width: none; max-height: min(88dvh, 760px); margin: auto auto 0; padding: 0; border: 0; border-radius: 20px 20px 0 0; background: var(--card); color: inherit; overflow: hidden; }

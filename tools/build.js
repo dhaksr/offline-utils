@@ -11,6 +11,7 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const at = (...p) => path.join(ROOT, ...p);
 const FONT = 'Noto Sans Regular';
 const out = at('docs');
+const version = JSON.parse(await readFile(at('package.json'), 'utf8')).version.replace(/\.0$/, '');
 
 await rm(out, { recursive: true, force: true });
 await mkdir(at('docs/map/fonts', FONT), { recursive: true });
@@ -27,7 +28,7 @@ for (const f of ['maplibre-gl.mjs', 'maplibre-gl-worker.mjs']) {
 await cp(path.join(lib, 'maplibre-gl.css'), at('docs/map/maplibre-gl.css'));
 await build({
   entryPoints: [at('src/map/app.js'), at('src/map/worker.js')], outdir: at('docs/map'), bundle: true, format: 'esm',
-  minify: true, target: ['es2022', 'safari16.4'], external: ['./maplibre-gl.mjs'], legalComments: 'none', logLevel: 'warning'
+  define: { VERSION: JSON.stringify(version) }, minify: true, target: ['es2022', 'safari16.4'], external: ['./maplibre-gl.mjs'], legalComments: 'none', logLevel: 'warning'
 });
 
 // Letters. Chinese, Japanese and Korean are drawn with the phone's own fonts.

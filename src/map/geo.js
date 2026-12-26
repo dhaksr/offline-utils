@@ -33,8 +33,13 @@ export function formatDistance(m) {
   return `${(m / 1000).toFixed(m < 9950 ? 1 : 0)} km`;
 }
 
-export function formatWalk(m) {
-  const min = Math.max(1, Math.round(m / 75)); // 4.5 km/h
+// While moving, small steps show that the number is alive.
+export const formatLeft = (m) => (m < 995 || m >= 99500 ? formatDistance(m) : `${(m / 1000).toFixed(m < 9995 ? 2 : 1)} km`);
+
+export const formatWalk = (m) => formatTime(m / 1.25); // 4.5 km/h
+
+export function formatTime(seconds) {
+  const min = Math.max(1, Math.round(seconds / 60));
   if (min < 60) return `${min} min`;
   return `${Math.floor(min / 60)} h ${min % 60} min`;
 }

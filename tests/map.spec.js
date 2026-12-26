@@ -21,14 +21,15 @@ const look = (page, center, zoom = 15) => page.evaluate(([center, zoom]) => {
   return new Promise((ok) => window.offlineMap.map.once('idle', ok));
 }, [center, zoom]);
 // Taps a part of the map that nothing covers: 0 is the top left, 0.5 the middle.
-const tapMap = async (page, which) => {
-  const p = await page.evaluate((which) => {
+const freeSpot = (page, which) => page.evaluate((which) => {
     const free = [];
     for (let y = 20; y < innerHeight - 20; y += 20) for (let x = 20; x < innerWidth - 20; x += 20) {
       if ([-8, 8].every((d) => document.elementFromPoint(x + d, y + d)?.matches('canvas'))) free.push({ x, y });
     }
     return free[Math.floor(free.length * which)];
   }, which);
+const tapMap = async (page, which) => {
+  const p = await freeSpot(page, which);
   await page.mouse.click(p.x, p.y);
 };
 
@@ -67,12 +68,12 @@ test('works with no internet: open, find me, search, walk, save a place', async 
   await expect(page.locator('#card')).toContainText('海滨酒店');
   await expect(page.locator('#card .far')).toHaveText('1.1 km north-east of you');
   await page.getByRole('button', { name: 'Walk here' }).click();
-  await expect(page.locator('#left')).toHaveText(/^\d+ min · 1\.5 km$/);
+  await expect(page.locator('#left')).toHaveText(/^\d+ min · 1\.50 km$/);
   await page.waitForTimeout(900);
   await page.screenshot({ path: info.outputPath('route.png') });
 
   await context.setGeolocation(geo(at(0, -300)));
-  await expect(page.locator('#left')).toHaveText(/1\.4 km$/, { timeout: 35000 });
+  await expect(page.locator('#left')).toHaveText(/1\.40 km/, { timeout: 35000 });
   await context.setGeolocation(geo(at(600, 495)));
   await expect(page.getByText('You have arrived at Harbour Hôtel')).toBeVisible({ timeout: 35000 });
 
@@ -128,9 +129,95 @@ test('without a position, a walk can start from a point on the map', async ({ pa
   await tapMap(page, 0);
   await expect(page.locator('#card h2')).toHaveText(/Near|Dropped/);
   await page.getByRole('button', { name: 'Walk here' }).click();
-  await expect(page.getByText(/Tap the map where you want to start/)).toBeVisible();
+  await expect(page.getByText(/tap the map where you want to start/)).toBeVisible();
   await tapMap(page, 0.5);
   await expect(page.locator('#card')).toContainText('From the point you picked');
+});
+
+// Asks to walk to a spot, by moving it to an open part of the screen and tapping it.
+async function headFor(page, spot) {
+  const p = await freeSpot(page, 0.5);
+  await page.evaluate(([center, p]) => {
+    const { map } = window.offlineMap;
+    map.jumpTo({ center, zoom: 16.5 });
+    map.panBy([innerWidth / 2 - p.x, innerHeight / 2 - p.y], { duration: 0 });
+  }, [spot, p]);
+  await page.waitForTimeout(800);
+  await page.mouse.click(p.x, p.y);
+  await page.getByRole('button', { name: 'Walk here' }).click();
+}
+const metres = async (page) => {
+  const [, n, unit] = (await page.locator('#left').textContent()).match(/([\d.]+) (km|m)\b(?!in)/);
+  return n * (unit === 'km' ? 1000 : 1);
+};
+
+test('a walk asked for before the position is known counts down once it is', async ({ page }) => {
+  // A phone that takes its time: no answer until the test sends one.
+  await page.addInitScript(() => {
+    let tell;
+    Object.defineProperty(Navigator.prototype, 'geolocation', { configurable: true, value: { watchPosition: (ok) => { tell = ok; return 1; }, clearWatch: () => {} } });
+    window.sendFix = ([longitude, latitude]) => tell({ coords: { longitude, latitude, accuracy: 8, speed: 1.3 } });
+  });
+  await open(page);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await headFor(page, at(1000, -500));
+  await expect(page.getByText(/tap the map where you want to start/)).toBeVisible();
+  await tapMap(page, 0.2);
+  await expect(page.locator('#card')).toContainText('From the point you picked');
+  await page.evaluate((p) => window.sendFix(p), at(-1500, -400));
+  await expect(page.locator('#card')).toContainText('Alerts you 500 m before');
+  await expect.poll(() => metres(page)).toBeGreaterThan(1800);
+  const first = await metres(page);
+  await page.evaluate((p) => window.sendFix(p), at(-1300, -400));
+  await expect.poll(() => metres(page)).toBeLessThan(first - 100);
+});
+
+test('a ride off the route keeps counting down, and rings once near the end', async ({ page, context }) => {
+  test.setTimeout(120000);
+  await page.addInitScript(() => { window.shakes = []; Object.defineProperty(Navigator.prototype, 'vibrate', { configurable: true, value: (p) => { window.shakes.push(p); return true; } }); });
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation(geo(at(-2700, -2700)));
+  await open(page);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.locator('#locate').click();
+  await expect(page.getByRole('img', { name: 'You are here' })).toBeVisible();
+  await headFor(page, at(1000, -500));
+  await expect(page.locator('#left')).toBeVisible();
+  await expect(page.locator('#alert')).toBeHidden();
+  let before = await metres(page);
+  for (const [e, n] of [[-1900, -2310], [-1100, -1710], [-300, -1290]]) { // through the blocks, not on the streets
+    await context.setGeolocation(geo(at(e, n)));
+    await expect.poll(() => metres(page), { timeout: 35000 }).toBeLessThan(before - 200);
+    before = await metres(page);
+  }
+  await expect(page.locator('#alert')).toBeHidden();
+  await context.setGeolocation(geo(at(400, -700)));
+  await expect(page.locator('#alert')).toContainText('Almost there', { timeout: 35000 });
+  expect(await page.evaluate(() => window.shakes.filter(Array.isArray).length)).toBe(1);
+  await page.getByRole('button', { name: 'OK' }).click();
+  await expect(page.locator('#alert')).toBeHidden();
+  await context.setGeolocation(geo(at(500, -650)));
+  await page.waitForTimeout(1500);
+  await expect(page.locator('#alert')).toBeHidden();
+});
+
+test('too far to walk: the straight distance is shown and followed', async ({ page, context }) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation(geo(at(-60000, 0)));
+  await open(page);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.locator('#locate').click();
+  await expect(page.getByRole('img', { name: 'You are here' })).toBeVisible();
+  await headFor(page, at(0, 0));
+  await expect(page.locator('#card')).toContainText('more than 25 km away');
+  await expect(page.locator('#left')).toHaveText(/^(59|60)\.\d km east$/);
+  await context.setGeolocation(geo(at(-50000, 0)));
+  await expect(page.locator('#left')).toHaveText(/^(\d+ h )?\d+ min · (49|50)\.\d km$/, { timeout: 35000 });
+  await page.getByRole('button', { name: 'Test alert' }).click();
+  await expect(page.locator('#alert')).toBeVisible();
+  await page.getByRole('button', { name: 'OK' }).click();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('button', { name: 'Walk here' })).toBeVisible();
 });
 
 test('names from the map are shown as text', async ({ page }) => {

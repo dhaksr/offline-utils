@@ -16,7 +16,7 @@ export function startPosition() {
   slow = setTimeout(() => { if (here.state === 'finding') { here.slow = true; tell(); } }, 12000);
   watch = navigator.geolocation.watchPosition((p) => {
     clearTimeout(slow);
-    Object.assign(here, { state: 'on', slow: false, at: [p.coords.longitude, p.coords.latitude], accuracy: p.coords.accuracy, time: Date.now() });
+    Object.assign(here, { state: 'on', slow: false, at: [p.coords.longitude, p.coords.latitude], accuracy: p.coords.accuracy, speed: p.coords.speed, time: Date.now() });
     tell();
   }, (e) => {
     // Only a refusal is final. No signal yet is normal, and the watch goes on.
