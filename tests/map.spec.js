@@ -213,11 +213,87 @@ test('too far to walk: the straight distance is shown and followed', async ({ pa
   await expect(page.locator('#left')).toHaveText(/^(59|60)\.\d km east$/);
   await context.setGeolocation(geo(at(-50000, 0)));
   await expect(page.locator('#left')).toHaveText(/^(\d+ h )?\d+ min · (49|50)\.\d km$/, { timeout: 35000 });
-  await page.getByRole('button', { name: 'Test alert' }).click();
-  await expect(page.locator('#alert')).toBeVisible();
-  await page.getByRole('button', { name: 'OK' }).click();
   await page.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByRole('button', { name: 'Walk here' })).toBeVisible();
+});
+
+// Like Safari: the screen lock is refused unless it is asked for during a tap.
+const strictLock = () => {
+  window.locks = 0;
+  let tapped = false;
+  addEventListener('click', () => { tapped = true; setTimeout(() => { tapped = false; }); }, true);
+  Object.defineProperty(Navigator.prototype, 'wakeLock', { configurable: true, value: { request: async () => {
+    if (!tapped) throw new DOMException('Permission was denied', 'NotAllowedError');
+    window.locks++;
+    const lock = new EventTarget();
+    lock.release = async () => { window.locks--; lock.dispatchEvent(new Event('release')); };
+    window.dropLock = lock.release;
+    return lock;
+  } } });
+};
+
+test('the screen stays on, in the dark too, and the alert ends the dark', async ({ page, context }) => {
+  test.setTimeout(120000);
+  await page.addInitScript(strictLock);
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation(geo(at(-1000, -400)));
+  await open(page);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.locator('#locate').click();
+  await expect(page.getByRole('img', { name: 'You are here' })).toBeVisible();
+  await headFor(page, at(1000, -500));
+  await expect(page.locator('#awake')).toHaveText('The screen stays on by itself.');
+  await expect(page.getByRole('button', { name: 'Test alert' })).toHaveCount(0);
+
+  await page.evaluate(() => window.dropLock()); // as when the phone is locked by hand
+  await expect(page.locator('#awake')).toContainText('may turn the screen off');
+  await page.getByRole('button', { name: 'Dark screen' }).click();
+  await expect(page.locator('#dark-note')).toHaveText('Don’t press the side button.');
+  await expect(page.locator('#dark-left')).toContainText('km');
+  expect(await page.evaluate(() => window.locks)).toBe(1);
+
+  const hold = page.locator('#dark-hold');
+  await hold.click();
+  await expect(page.locator('#dark')).toBeVisible();
+  await hold.click({ delay: 1200 });
+  await expect(page.locator('#dark')).toBeHidden();
+
+  await page.getByRole('button', { name: 'Dark screen' }).click();
+  await context.setGeolocation(geo(at(500, -500)));
+  await expect(page.locator('#alert')).toContainText('Almost there', { timeout: 35000 });
+  await expect(page.locator('#dark')).toBeHidden();
+  await page.getByRole('button', { name: 'OK' }).click();
+  await page.locator('#card').getByRole('button', { name: 'Close' }).click();
+  expect(await page.evaluate(() => window.locks)).toBe(0);
+});
+
+test('an iPhone gets the steps for a locked alarm, others do not', async ({ page, context }, info) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation(geo(at(-1000, -400)));
+  await open(page);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.locator('#locate').click();
+  await expect(page.getByRole('img', { name: 'You are here' })).toBeVisible();
+  await headFor(page, at(1000, -500));
+  await expect(page.locator('#awake')).toBeVisible();
+  const guide = page.getByRole('button', { name: 'Alarm for a locked iPhone' });
+  if (!await page.evaluate(() => /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))) { await expect(guide).toHaveCount(0); return; }
+  await page.screenshot({ path: info.outputPath('card.png') });
+  await guide.click();
+  await expect(page.getByRole('button', { name: /^Copy 1\.29\d+, 103\.85\d+$/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open Shortcuts' })).toHaveAttribute('href', 'shortcuts://');
+  await page.screenshot({ path: info.outputPath('guide.png') });
+});
+
+test('the alert can be heard once, from the checklist', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Offline maps' }).click();
+  const row = page.locator('.check', { hasText: 'You know the alert' });
+  await row.getByRole('button', { name: 'Test' }).click();
+  await expect(page.locator('#alert')).toBeVisible();
+  await page.getByRole('button', { name: 'OK' }).click();
+  await page.getByRole('button', { name: 'Offline maps' }).click();
+  await expect(row.getByRole('button')).toHaveCount(0);
 });
 
 test('names from the map are shown as text', async ({ page }) => {

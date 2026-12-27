@@ -67,6 +67,15 @@ progress { width: 100%; height: 10px; margin-top: 12px; accent-color: var(--acce
 #frame { position: fixed; z-index: 1; border: 3px solid var(--accent); border-radius: 6px; box-shadow: 0 0 0 200vmax #0006; pointer-events: none; }
 #frame.big { border-color: var(--bad); }
 .saving .maplibregl-ctrl-scale { display: none; }
+#dark { position: fixed; z-index: 6; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; background: #000; color: #8a8a8a; text-align: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+#dark p { margin: 0; }
+#dark-left { font-size: 1.6rem; color: #b5b5b5; }
+#dark-hold { margin-top: 28px; min-height: 60px; padding: 0 28px; border: 1px solid #555; border-radius: 30px; background: #000; color: #b5b5b5; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#dark-hold.held { background: #333; }
+#sheet-body ol { margin: 6px 0 0; padding-left: 22px; }
+#sheet-body li { margin-bottom: 8px; }
+#sheet-body .btn { display: inline-flex; align-items: center; justify-content: center; margin: 0 8px 8px 0; }
+.link { color: inherit; text-decoration: none; }
 #alert { position: fixed; z-index: 7; top: calc(var(--top) + 10px); left: 10px; right: 10px; max-width: 480px; margin: 0 auto; padding: 16px 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; border-radius: 16px; background: #b3261e; color: #fff; box-shadow: 0 4px 18px #0007; }
 #alert b { display: block; font-size: 1.35rem; line-height: 1.2; }
 #alert span { overflow-wrap: anywhere; }

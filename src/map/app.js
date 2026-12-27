@@ -316,26 +316,44 @@ map.on('click', (e) => {
 // the straight distance is shown. With a start it is a plan from a picked point,
 // which turns into a live trip as soon as the phone knows where it is.
 const REACH = 25000;
-let lock, routeRun = 0, offCount = 0, trip = null, waitingForMe = false, asking = false, askedFrom = null, askedTime = 0;
-async function keepAwake(on) {
-  try {
-    if (on && !lock && document.visibilityState === 'visible') { lock = await navigator.wakeLock?.request('screen'); lock?.addEventListener('release', () => { lock = null; }); }
-    if (!on) { await lock?.release(); lock = null; }
-  } catch { lock = null; }
+let routeRun = 0, offCount = 0, trip = null, waitingForMe = false, asking = false, askedFrom = null, askedTime = 0;
+
+// Keeping the screen on. An iPhone grants this only during a tap, so it is asked
+// for first thing in the tap that starts a trip or a download, and again on any
+// later tap if the phone took it back.
+let lock = null, wantAwake = false, lockAsked = false;
+function keepAwake(on) {
+  wantAwake = on;
+  if (!on) { lock?.release().catch(() => {}); lock = null; return; }
+  if (lock || lockAsked || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+  lockAsked = true;
+  navigator.wakeLock.request('screen').then((got) => {
+    if (!wantAwake) { got.release().catch(() => {}); return; }
+    lock = got;
+    got.addEventListener('release', () => { if (lock === got) lock = null; showAwake(); });
+  }).catch((e) => console.warn('Screen lock:', e?.message)).finally(() => { lockAsked = false; showAwake(); });
 }
-document.addEventListener('visibilitychange', () => { if (route && !route.start) keepAwake(true); });
+const wakeAgain = () => { if (wantAwake && !lock) keepAwake(true); };
+document.addEventListener('visibilitychange', wakeAgain);
+document.addEventListener('click', wakeAgain, true);
+function showAwake() {
+  const p = $('awake');
+  if (p) p.textContent = lock ? 'The screen stays on by itself.' : 'Your phone may turn the screen off. Tap the map to keep it on.';
+  $('dark-note').textContent = lock ? 'Don’t press the side button.' : 'The screen may turn off by itself. Hold here, then try again.';
+}
 
 const startMarker = new maplibre.Marker({ color: '#1a73e8', scale: .8 });
 
 function pickStart() {
   waitingForMe = true;
-  setCard('pick', heading(`Walk to ${target.name}`, () => { waitingForMe = false; showPlace(); }),
+  setCard('pick', heading(`Walk to ${target.name}`, () => { waitingForMe = false; keepAwake(false); showPlace(); }),
     el('p', { role: 'status' }, 'Finding you. The route appears as soon as your position is known.'),
     el('p', {}, 'You can also tap the map where you want to start.'));
 }
 
 async function walkTo(to, start) {
   prepareSound();
+  keepAwake(true);
   waitingForMe = false;
   if (!start && !here.at) {
     if (here.state !== 'finding') { wantMe = false; startPosition(); }
@@ -350,6 +368,7 @@ async function walkTo(to, start) {
     if (run !== routeRun) return;
   }
   if (found.problem && start) {
+    keepAwake(false);
     setCard('place', heading(`Walk to ${to.name}`, closePlace), el('p', { class: 'bad' }, WHY[found.problem]),
       el('p', {}, `It is ${formatDistance(distance(from, to.at))} to the ${compass(bearing(from, to.at))} in a straight line.`));
     return;
@@ -377,7 +396,7 @@ function goLive(from) {
   offCount = 0;
   askedFrom = from;
   askedTime = Date.now();
-  keepAwake(true).then(() => { if (route) showRoute(); });
+  keepAwake(true);
 }
 
 // Metres left, on the route if there is one.
@@ -402,9 +421,12 @@ function showRoute() {
     el('p', { class: 'big', id: 'left' }, progressText()),
     route.line ? !live && el('p', {}, 'From the point you picked. This follows you once your position is known.')
       : el('p', {}, `${WHY[route.why]} This is the distance in a straight line.`),
-    live && el('p', {}, `Alerts you 500 m before the end, or 1 km if you move faster than walking. Keep this page open${lock ? '.' : ' and the screen on.'}`),
+    live && el('p', {}, 'Alerts you 500 m before the end, or 1 km if you go faster than walking. It works only while this page is on screen.'),
+    live && el('p', { id: 'awake' }),
     el('div', { class: 'acts' }, live && button('Follow me', () => { follow = true; goToMe({ zoom: 17 }); showLocate(); }, 'btn go'),
-      live ? button('Test alert', testAlert) : button('Stop', () => stopRoute())));
+      live ? button('Dark screen', goDark) : button('Stop', () => stopRoute()),
+      live && isApple && button('Alarm for a locked iPhone', openLockedAlarm)));
+  showAwake();
 }
 
 function updateRoute() {
@@ -433,6 +455,7 @@ function updateRoute() {
   if ((offCount >= 3 || !route.line || askedTime === 0) && straight <= REACH) askAgain();
   const text = $('left');
   if (text && route) text.textContent = progressText();
+  if (route) $('dark-left').textContent = progressText();
 }
 
 // Looks for a new route while the old one stays on screen. One at a time, and
@@ -465,6 +488,7 @@ function stopRoute(back = true) {
   startMarker.remove();
   keepAwake(false);
   hideAlert();
+  $('dark').hidden = true;
   if (back !== false && to) { target = to; showPlace(); }
 }
 function drawRouteSafely() { if (map.getSource('route')) drawRoute(); }
@@ -476,12 +500,55 @@ function showAlert(title, detail) {
 }
 function hideAlert() { stopRinging(); $('alert').hidden = true; }
 function alertNear(metres) {
+  $('dark').hidden = true;
   showAlert('Almost there', `${formatDistance(metres)} to ${route.to.name}${trip.fast && route.line ? ' in a straight line' : ''}`);
   ring();
 }
+
+// A black screen for the pocket: the page stays open, so the alert works, and
+// touches do nothing until the text is held.
+function goDark() {
+  prepareSound();
+  keepAwake(true);
+  $('dark-left').textContent = progressText();
+  $('dark').hidden = false;
+}
+let holding;
+const letGo = () => { clearTimeout(holding); $('dark-hold').classList.remove('held'); };
+$('dark-hold').addEventListener('pointerdown', () => { $('dark-hold').classList.add('held'); holding = setTimeout(() => { letGo(); $('dark').hidden = true; }, 900); });
+for (const e of ['pointerup', 'pointercancel', 'pointerleave']) $('dark-hold').addEventListener(e, letGo);
+$('dark').addEventListener('contextmenu', (e) => e.preventDefault());
+
+// A web page gets no location while an iPhone is locked, but the iPhone's own
+// Shortcuts app does. It has to be set up by hand, so this makes it short.
+function openLockedAlarm() {
+  const { to } = route, spot = to.at.slice().reverse().map((n) => n.toFixed(5)).join(', ');
+  const copy = button(`Copy ${spot}`, async () => {
+    try { await navigator.clipboard.writeText(spot); copy.textContent = 'Copied'; } catch { toast(`Copying was blocked. Type ${spot} instead.`, 9000); }
+  }, 'btn go');
+  const steps = (...list) => el('ol', {}, list.map((t) => el('li', {}, t)));
+  openSheet('Alarm for a locked iPhone',
+    el('p', {}, 'Your iPhone’s own Shortcuts app can ring when you get near, even while locked. Set it while you have internet.'),
+    copy, el('a', { class: 'btn link', href: 'shortcuts://' }, 'Open Shortcuts'),
+    el('h2', {}, 'The first time'),
+    steps('In Shortcuts, tap + to make a new shortcut. Add the action Start Timer, set it to 1 second, and name the shortcut Arrival alarm.',
+      'iOS 27: tap Edit, then Automation, then Arrive. Older iOS: open the Automation tab, tap +, then Arrive.',
+      'For the location, paste what you copied into the search. If nothing is found, search for the name or address instead.',
+      'Drag the edge of the circle to the size below.',
+      'iOS 27: turn off Confirm Before Run. Then tap Edit, the Info button, Privacy, and turn on Allow Running When Locked. Older iOS: choose Run Immediately, tap Next, and pick Arrival alarm.',
+      'In the Clock app, open Timers and check that When Timer Ends is a loud sound, not Stop Playing.'),
+    el('h2', {}, 'Next trips'),
+    el('p', {}, 'Copy the new place here, open the same automation, and change only the location.'),
+    el('h2', {}, 'Size of the circle'),
+    el('p', {}, 'Walking: about 750 m. Bus or car: about 1.5 km. Train: about 2.5 km. An iPhone waits until you are well inside, so these are larger than the distance you want.'),
+    el('h2', {}, 'How far to trust it'),
+    el('p', {}, 'It can ring late. Keep Wi-Fi and Location switched on, even without a connection, and try it once near home first. For the exact distance, use Dark screen and don’t lock the phone.'));
+}
+
 async function testAlert() {
   prepareSound();
   showAlert('This is the alert', canVibrate ? 'You should hear it and feel it.' : 'You should hear it. This browser can’t vibrate.');
+  try { localStorage.setItem('offline-map-heard', 'yes'); } catch { /* private window */ }
   if (!await ring() && !$('alert').hidden) showAlert('No sound', canVibrate ? 'This browser blocked the sound. It can only vibrate.' : 'This browser blocked the sound. Turn the volume up and try again.');
 }
 
@@ -652,6 +719,7 @@ function deleteButton(act) {
 
 async function openAreas() {
   const ready = !!navigator.serviceWorker?.controller || !!(await navigator.serviceWorker?.getRegistration().catch(() => null))?.active;
+  const heard = (() => { try { return localStorage.getItem('offline-map-heard') === 'yes'; } catch { return false; } })();
   const check = (ok, title, detail, act) => el('div', { class: `check${ok ? ' ok' : ''}` }, el('span', { class: 'mark' }, ok ? '✓' : '○'), el('div', {}, title, detail && el('small', {}, detail)), act);
   openSheet('Offline maps',
     button('Save a new map', () => startSave(), 'btn go'),
@@ -666,6 +734,7 @@ async function openAreas() {
     check(areas.some((a) => a.done), 'A map is saved', areas.some((a) => a.done) ? undefined : 'Search a city, or save the area on screen.'),
     check(here.state === 'on', 'Your location works', here.state === 'on' ? `Accurate to about ${Math.round(here.accuracy)} m.` : 'Test it before you travel.',
       here.state !== 'on' && button('Test', () => { $('sheet').close(); $('locate').click(); }, 'plain')),
+    check(heard, 'You know the alert', heard ? undefined : 'Hear it once, with the phone on silent too.', !heard && button('Test', () => { $('sheet').close(); testAlert(); }, 'plain')),
     isApple && check(installed, 'Opened from the Home Screen', installed ? 'Your iPhone keeps the maps.' : 'In Safari, tap Share, then Add to Home Screen, and save your maps from there. Safari can delete maps after a week without use.'),
     el('p', { class: 'version' }, `Version ${VERSION}`)
   );
