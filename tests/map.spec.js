@@ -282,6 +282,7 @@ test('an iPhone gets the steps for a locked alarm, others do not', async ({ page
   await guide.click();
   await expect(page.getByRole('button', { name: /^Copy 1\.29\d+, 103\.85\d+$/ })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open Shortcuts' })).toHaveAttribute('href', 'shortcuts://');
+  await expect(page.locator('#sheet')).toContainText('There is no distance to type');
   await page.screenshot({ path: info.outputPath('guide.png') });
 });
 
